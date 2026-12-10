@@ -13,4 +13,5 @@ https://github.com/fumirul/kernel_xiaomi_alioth
 
 #不支持关闭KSU
 https://github.com/zfdx123/kernel_xiaomi_alioth
-```
+
+# 当前是 https://github.com/zfdx123/kernel_xiaomi_alioth.git
