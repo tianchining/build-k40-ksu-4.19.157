@@ -4,6 +4,8 @@
 
 如果已经编译成功，但旧构建没有导出 `new-boot.img`：运行 **Actions → Export Boot Images → Run workflow**，填写原构建的运行 ID（运行链接中 `/runs/` 后面的数字）及包含 `Kernel.zip` 的产物名称。这个工作流会复用已有内核，并使用原构建提交中的 `boot.zip` 重新打包，无需重新编译。完成后同样提供两个镜像的下载链接及 SHA-256 校验值。原构建产物必须尚未过期。
 
+如果要换用另一份官方 boot 底包，先更新仓库根目录的 `boot.zip`，再将导出工作流的 `boot_source` 选择为 `current-commit`。`image_name` 可填写 `boot_ksu.img`。默认的 `original-build` 仍使用原构建当时的 boot 底包。更换底包不会改变已编译的内核版本，也不会自动适配新的系统版本。
+
 测试库：
 ```
 #支持关闭KSU
