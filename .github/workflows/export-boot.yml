@@ -1,0 +1,125 @@
+name: Export Boot Images
+run-name: Export boot images from run ${{ inputs.run_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: '已经成功完成的 Build K40 Kernel 运行 ID'
+        required: true
+        type: string
+      artifact_name:
+        description: '该次运行中包含 Kernel.zip 的构建产物名称'
+        required: true
+        type: string
+        default: 'alioth_hylab_defconfig KernelSU'
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  export_images:
+    name: Repack existing kernel without rebuilding
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Resolve original build commit
+        id: source
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]] || { echo 'Invalid run ID'; exit 1; }
+          run_json=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID")
+          jq -e '.status == "completed" and .conclusion == "success" and .path == ".github/workflows/build.yml"' <<< "$run_json" > /dev/null
+          source_sha=$(jq -r '.head_sha' <<< "$run_json")
+          [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid source commit'; exit 1; }
+          printf 'sha=%s\n' "$source_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the boot image used by the original build
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          path: source
+          persist-credentials: false
+
+      - name: Download existing kernel artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: downloaded
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ inputs.run_id }}
+
+      - name: Repack and verify boot image
+        run: |
+          mkdir work images verify
+          unzip -j source/boot.zip boot.img -d work
+          unzip -j downloaded/Kernel.zip Image dtbo.img -d work
+          test -s work/Image
+          test -s work/dtbo.img
+          chmod +x source/magiskboot
+          magiskboot="$PWD/source/magiskboot"
+          (
+            cd work
+            "$magiskboot" unpack boot.img
+            cp Image kernel
+            "$magiskboot" repack boot.img new-boot.img
+            test -s new-boot.img
+          )
+          cp work/new-boot.img work/dtbo.img images/
+          (
+            cd verify
+            "$magiskboot" unpack ../images/new-boot.img
+          )
+          cmp work/Image verify/kernel
+          if [[ -f work/ramdisk.cpio ]]; then
+            cmp work/ramdisk.cpio verify/ramdisk.cpio
+          fi
+          (cd images && sha256sum new-boot.img dtbo.img > SHA256SUMS)
+
+      - name: Upload boot image
+        id: boot_image
+        uses: actions/upload-artifact@v7
+        with:
+          path: images/new-boot.img
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload DTBO image
+        id: dtbo_image
+        uses: actions/upload-artifact@v7
+        with:
+          path: images/dtbo.img
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload image checksums
+        uses: actions/upload-artifact@v7
+        with:
+          path: images/SHA256SUMS
+          archive: false
+          if-no-files-found: error
+
+      - name: Add image download links
+        env:
+          BOOT_URL: ${{ steps.boot_image.outputs.artifact-url }}
+          DTBO_URL: ${{ steps.dtbo_image.outputs.artifact-url }}
+          SOURCE_RUN_ID: ${{ inputs.run_id }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          {
+            echo '### 镜像下载'
+            printf -- '- [new-boot.img](%s)\n' "$BOOT_URL"
+            printf -- '- [dtbo.img](%s)\n' "$DTBO_URL"
+            echo
+            printf '复用构建：[%s](%s/%s/actions/runs/%s)\n' "$SOURCE_RUN_ID" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$SOURCE_RUN_ID"
+            printf '原厂 boot 来源提交：`%s`\n' "$SOURCE_SHA"
+            echo
+            echo '已核对新镜像中的内核与原构建 Image 一致，并保留原 boot 的 ramdisk。未执行设备刷入或启动测试。'
+            echo
+            echo '```text'
+            cat images/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -116,7 +116,37 @@ jobs:
           zip -r -9 -o Kernel.zip dtbo.img Image
 
       - name: Kernel REL
-        uses: actions/upload-artifact@main
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.init_config.outputs.processed_name }} KernelSU
           path: ./Kernel.zip
+          if-no-files-found: error
+
+      - name: Upload boot image
+        id: boot_image
+        uses: actions/upload-artifact@v7
+        with:
+          path: ./new-boot.img
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload DTBO image
+        id: dtbo_image
+        uses: actions/upload-artifact@v7
+        with:
+          path: ./dtbo.img
+          archive: false
+          if-no-files-found: error
+
+      - name: Add image download links
+        env:
+          BOOT_URL: ${{ steps.boot_image.outputs.artifact-url }}
+          DTBO_URL: ${{ steps.dtbo_image.outputs.artifact-url }}
+        run: |
+          {
+            echo '### 镜像下载'
+            printf -- '- [new-boot.img](%s)\n' "$BOOT_URL"
+            printf -- '- [dtbo.img](%s)\n' "$DTBO_URL"
+            echo
+            echo '以上为独立镜像文件。Kernel.zip 是内核文件合集，不是 Recovery 安装包。'
+          } >> "$GITHUB_STEP_SUMMARY"
